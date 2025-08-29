@@ -1,0 +1,172 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>SIH IARE QR Scanner (with DB Move)</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+  <script src="https://unpkg.com/html5-qrcode"></script>
+
+  <style>
+    body {
+      font-family: "Segoe UI", sans-serif;
+      background: #f0f0f0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 30px;
+    }
+
+    h2 {
+      color: #0073e6;
+      margin-bottom: 20px;
+    }
+
+    #reader {
+      width: 320px;
+      border: 2px solid #0073e6;
+      border-radius: 10px;
+      overflow: hidden;
+      background: #fff;
+      box-shadow: 0 6px 15px rgba(0,0,0,0.08);
+    }
+
+    #result {
+      margin-top: 20px;
+      font-size: 16px;
+      font-weight: bold;
+      text-align: center;
+      padding: 12px;
+      border-radius: 8px;
+    }
+
+    .success {
+      background: #d4f7d0;
+      color: #207a24;
+      border: 1px solid #28a745;
+    }
+
+    .error {
+      background: #fddddd;
+      color: #a12727;
+      border: 1px solid #dc3545;
+    }
+  </style>
+</head>
+<body>
+
+  <h2>📷 SIH IARE QR Scanner</h2>
+  <div id="reader"></div>
+  <div id="result">Scan a QR code...</div>
+
+  <script>
+    // Tokens & API URLs
+    const BASEROW_TOKEN = "pm5DBUZjIr3G0ZAoeb393GPOo0574nPl";
+    const DB1_URL = "https://api.baserow.io/api/database/rows/table/657003/?user_field_names=true";
+    const DB2_URL = "https://api.baserow.io/api/database/rows/table/657014/?user_field_names=true";
+
+    const resultDiv = document.getElementById("result");
+
+    async function onScanSuccess(decodedText) {
+      resultDiv.textContent = "🔍 Checking database...";
+      resultDiv.className = "";
+
+      // Extract details from QR
+      const lines = decodedText.split("\n");
+      const nameLine = lines.find(l => l.startsWith("Name:"));
+      const emailLine = lines.find(l => l.startsWith("Email:"));
+      const ideaLine = lines.find(l => l.startsWith("Idea:"));
+
+      const name = nameLine ? nameLine.replace("Name:", "").trim() : null;
+      const email = emailLine ? emailLine.replace("Email:", "").trim() : null;
+      const idea = ideaLine ? ideaLine.replace("Idea:", "").trim() : "";
+
+      if (!name || !email) {
+        resultDiv.textContent = "❌ Invalid QR Code format.";
+        resultDiv.className = "error";
+        return;
+      }
+
+      try {
+        // 1. Fetch DB1 (Applications)
+        const res1 = await fetch(DB1_URL, {
+          headers: { Authorization: `Token ${BASEROW_TOKEN}` }
+        });
+        const db1 = await res1.json();
+
+        // 2. Fetch DB2 (Verified)
+        const res2 = await fetch(DB2_URL, {
+          headers: { Authorization: `Token ${BASEROW_TOKEN}` }
+        });
+        const db2 = await res2.json();
+
+        // Check if already in DB2
+        const inDB2 = db2.results.find(row =>
+          row.Name?.toLowerCase() === name.toLowerCase() ||
+          row.Notes?.includes(email)
+        );
+
+        if (inDB2) {
+          resultDiv.textContent = `⚠️ ${name} already verified (DB2).`;
+          resultDiv.className = "error";
+          return;
+        }
+
+        // Check if in DB1
+        const inDB1 = db1.results.find(row =>
+          row.Name?.toLowerCase() === name.toLowerCase() ||
+          row.Notes?.includes(email)
+        );
+
+        if (inDB1) {
+          // Add to DB2
+          const addRes = await fetch(DB2_URL, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Token ${BASEROW_TOKEN}`
+            },
+            body: JSON.stringify({
+              Name: name,
+              Notes: `Idea: ${idea}\nEmail: ${email}`,
+              Active: true
+            })
+          });
+
+          if (!addRes.ok) throw new Error("Failed to add to DB2");
+
+          resultDiv.textContent = `✅ ${name} added & marked in DB2.`;
+          resultDiv.className = "success";
+          return;
+        }
+
+        // If not in DB1 or DB2
+        resultDiv.textContent = "❌ User not found in DB1 or DB2.";
+        resultDiv.className = "error";
+
+      } catch (err) {
+        console.error(err);
+        resultDiv.textContent = "⚠️ Error while verifying.";
+        resultDiv.className = "error";
+      }
+    }
+
+    // Init Scanner
+    const html5QrCode = new Html5Qrcode("reader");
+    Html5Qrcode.getCameras().then(devices => {
+      if (devices && devices.length) {
+        html5QrCode.start(
+          { facingMode: "environment" },
+          { fps: 10, qrbox: 250 },
+          onScanSuccess
+        );
+      }
+    }).catch(err => {
+      console.error("Camera error:", err);
+      resultDiv.textContent = "⚠️ Camera access denied.";
+      resultDiv.className = "error";
+    });
+  </script>
+
+</body>
+</html>
